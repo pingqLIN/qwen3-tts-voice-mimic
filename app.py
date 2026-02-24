@@ -24,6 +24,215 @@ SPEAKERS = [
 ]
 LANGUAGES = ["Auto", "Chinese", "English", "Japanese", "Korean", "French", "German", "Spanish", "Portuguese", "Russian"]
 
+UI_HEAD = """
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;500;700;900&family=Noto+Serif+TC:wght@600;700&display=swap" rel="stylesheet">
+<script>
+(() => {
+  const KEY = "qwen3_tts_theme_mode";
+  const root = document.documentElement;
+  const systemMode = () => window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+  const applyMode = (mode) => {
+    root.classList.remove("theme-light", "theme-dark");
+    root.classList.add(mode === "dark" ? "theme-dark" : "theme-light");
+    const toggle = document.getElementById("theme-toggle");
+    if (!toggle) return;
+    toggle.textContent = mode === "dark" ? "切換亮色" : "切換暗色";
+  };
+  const initMode = () => {
+    const savedMode = localStorage.getItem(KEY);
+    const mode = savedMode === "dark" || savedMode === "light" ? savedMode : systemMode();
+    applyMode(mode);
+  };
+  const bindToggle = () => {
+    const toggle = document.getElementById("theme-toggle");
+    if (!toggle || toggle.dataset.bound === "1") return;
+    toggle.dataset.bound = "1";
+    toggle.addEventListener("click", () => {
+      const current = root.classList.contains("theme-dark") ? "dark" : "light";
+      const next = current === "dark" ? "light" : "dark";
+      localStorage.setItem(KEY, next);
+      applyMode(next);
+    });
+  };
+  const start = () => {
+    initMode();
+    bindToggle();
+    const observer = new MutationObserver(() => bindToggle());
+    observer.observe(document.body, { childList: true, subtree: true });
+  };
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", start);
+  } else {
+    start();
+  }
+})();
+</script>
+"""
+
+UI_CSS = """
+:root,
+:root.theme-light {
+  --bg-a: #f2efe9;
+  --bg-b: #e9e6de;
+  --panel-bg: rgba(255, 253, 249, 0.93);
+  --panel-border: rgba(88, 76, 62, 0.14);
+  --title: #1e1b18;
+  --text: #2e2b26;
+  --muted: #706860;
+  --primary: #5a7870;
+  --primary-strong: #486862;
+  --accent: #7a6a52;
+  --shadow: 0 8px 28px rgba(72, 62, 48, 0.10);
+}
+
+:root.theme-dark {
+  --bg-a: #131210;
+  --bg-b: #1a1814;
+  --panel-bg: rgba(26, 24, 20, 0.92);
+  --panel-border: rgba(168, 152, 126, 0.14);
+  --title: #f0ece4;
+  --text: #ddd8cc;
+  --muted: #9a9086;
+  --primary: #7a9e92;
+  --primary-strong: #8ab0a4;
+  --accent: #c4a87a;
+  --shadow: 0 10px 34px rgba(0, 0, 0, 0.38);
+}
+
+body,
+.gradio-container {
+  font-family: "Noto Sans TC", "PingFang TC", "Microsoft JhengHei", sans-serif !important;
+  color: var(--text) !important;
+  background:
+    radial-gradient(ellipse at 15% 18%, color-mix(in oklab, var(--accent) 16%, transparent) 0%, transparent 50%),
+    radial-gradient(ellipse at 85% 20%, color-mix(in oklab, var(--primary) 18%, transparent) 0%, transparent 52%),
+    linear-gradient(155deg, var(--bg-a), var(--bg-b)) !important;
+}
+
+.gradio-container {
+  max-width: 1200px !important;
+  margin: 0 auto !important;
+  padding: 18px 14px 28px !important;
+}
+
+.hero-wrap {
+  position: relative;
+  border: 1px solid var(--panel-border);
+  border-radius: 20px;
+  background: color-mix(in oklab, var(--panel-bg) 92%, transparent);
+  box-shadow: var(--shadow);
+  overflow: hidden;
+  margin-bottom: 14px;
+}
+
+.hero-content { padding: 30px 34px 26px; }
+.hero-kicker {
+  margin: 0 0 10px;
+  font-size: 11px;
+  letter-spacing: .14em;
+  text-transform: uppercase;
+  color: var(--muted);
+  font-weight: 700;
+}
+.hero-title {
+  margin: 0;
+  font-family: "Noto Serif TC", serif;
+  color: var(--title);
+  font-size: clamp(24px, 4vw, 38px);
+  line-height: 1.12;
+}
+.hero-subtitle {
+  margin: 10px 0 20px;
+  color: var(--muted);
+  font-size: 14px;
+  line-height: 1.7;
+}
+.hero-badges { display: flex; flex-wrap: wrap; gap: 7px; }
+.hero-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 11px;
+  border-radius: 999px;
+  border: 1px solid color-mix(in oklab, var(--panel-border) 130%, transparent);
+  background: color-mix(in oklab, var(--panel-bg) 75%, transparent);
+  color: var(--muted);
+  font-size: 11.5px;
+  font-weight: 600;
+}
+
+#theme-toggle {
+  position: absolute;
+  top: 14px;
+  right: 16px;
+  z-index: 10;
+  border: 1px solid color-mix(in oklab, var(--accent) 38%, var(--panel-border));
+  color: var(--title);
+  background: color-mix(in oklab, var(--panel-bg) 80%, transparent);
+  border-radius: 999px;
+  padding: 8px 16px;
+  font-weight: 700;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.panel-grid { margin-top: 12px; gap: 12px !important; }
+.panel {
+  border: 1px solid color-mix(in oklab, var(--panel-border) 80%, transparent);
+  border-radius: 16px;
+  background: color-mix(in oklab, var(--panel-bg) 94%, transparent);
+  box-shadow: var(--shadow);
+  padding: 18px;
+}
+
+.section-title {
+  color: var(--title) !important;
+  font-family: "Noto Serif TC", serif !important;
+}
+
+.section-note {
+  margin: 2px 0 10px;
+  color: var(--muted);
+  font-size: 12.5px;
+  line-height: 1.55;
+}
+
+.footer-tip {
+  margin-top: 14px;
+  color: var(--muted);
+  font-size: 12.5px;
+  text-align: center;
+}
+
+.gradio-container button.primary,
+.gradio-container .synthesize-btn button {
+  background: linear-gradient(120deg, var(--primary-strong), var(--primary)) !important;
+  border: none !important;
+  color: color-mix(in oklab, white 90%, var(--primary)) !important;
+  font-weight: 700 !important;
+  letter-spacing: .02em;
+}
+
+.gradio-container textarea,
+.gradio-container input[type="text"] {
+  background: color-mix(in oklab, var(--panel-bg) 90%, transparent) !important;
+  color: var(--text) !important;
+  border: 1px solid color-mix(in oklab, var(--panel-border) 80%, transparent) !important;
+}
+
+.gradio-container .tab-nav button.selected {
+  color: var(--primary-strong) !important;
+  border-bottom: 2px solid var(--primary-strong) !important;
+}
+
+@media (max-width: 860px) {
+  .hero-content { padding: 20px 20px 24px; }
+  #theme-toggle { position: static; margin: 10px 16px 0 auto; display: block; }
+}
+"""
+
 
 def get_model_path(model_type: str, model_size: str) -> str:
     """Get model path based on type and size."""
@@ -203,33 +412,40 @@ def generate_custom_voice(text, language, speaker, instruct, model_size, progres
 
 # Build Gradio UI
 def build_ui():
-    theme = gr.themes.Soft(
-        font=[gr.themes.GoogleFont("Source Sans Pro"), "Arial", "sans-serif"],
-    )
-
-    css = """
-    .gradio-container {max-width: none !important;}
-    .tab-content {padding: 20px;}
-    """
-
-    with gr.Blocks(theme=theme, css=css, title="Qwen3-TTS Demo") as demo:
-        gr.Markdown(
+    with gr.Blocks(
+        theme=gr.themes.Base(),
+        css=UI_CSS,
+        head=UI_HEAD,
+        title="Qwen3-TTS Voice Mimic Edition",
+    ) as demo:
+        gr.HTML(
             """
-# Qwen3-TTS Demo
-A unified Text-to-Speech demo featuring three powerful modes:
-- **Voice Design**: Create custom voices using natural language descriptions
-- **Voice Clone (Base)**: Clone any voice from a reference audio
-- **TTS (CustomVoice)**: Generate speech with predefined speakers and optional style instructions
-Built with [Qwen3-TTS](https://github.com/QwenLM/Qwen3-TTS) by Alibaba Qwen Team.
-"""
+        <section class="hero-wrap">
+          <button id="theme-toggle" type="button">切換暗色</button>
+          <div class="hero-content">
+            <p class="hero-kicker">Qwen3-TTS · Voice Design · Clone · CustomVoice</p>
+            <h1 class="hero-title">Qwen3-TTS　Voice Mimic 風格版</h1>
+            <p class="hero-subtitle">
+              套用 voice-mimic 設計語言的新介面版本
+              支援三種模式：聲線設計、聲音克隆、預設角色 TTS
+            </p>
+            <div class="hero-badges">
+              <span class="hero-badge">🎨 Voice Design</span>
+              <span class="hero-badge">🎙️ Voice Clone</span>
+              <span class="hero-badge">🔊 CustomVoice</span>
+              <span class="hero-badge">⚡ Lazy Loading</span>
+            </div>
+          </div>
+        </section>
+        """
         )
 
         with gr.Tabs():
-            # Tab 1: Voice Design (Default, 1.7B only)
             with gr.Tab("Voice Design"):
-                gr.Markdown("### Create Custom Voice with Natural Language")
-                with gr.Row():
-                    with gr.Column(scale=2):
+                with gr.Row(elem_classes=["panel-grid"]):
+                    with gr.Column(scale=1, elem_classes=["panel"]):
+                        gr.Markdown("### ① 聲線描述", elem_classes=["section-title"])
+                        gr.HTML("<p class='section-note'>以自然語言描述你想要的說話音色與情緒。</p>")
                         design_text = gr.Textbox(
                             label="Text to Synthesize",
                             lines=4,
@@ -248,9 +464,10 @@ Built with [Qwen3-TTS](https://github.com/QwenLM/Qwen3-TTS) by Alibaba Qwen Team
                             placeholder="Describe the voice characteristics you want...",
                             value="Speak in an incredulous tone, but with a hint of panic beginning to creep into your voice."
                         )
-                        design_btn = gr.Button("Generate with Custom Voice", variant="primary")
+                        design_btn = gr.Button("Generate with Custom Voice", variant="primary", elem_classes=["synthesize-btn"])
 
-                    with gr.Column(scale=2):
+                    with gr.Column(scale=1, elem_classes=["panel"]):
+                        gr.Markdown("### ② 產生結果", elem_classes=["section-title"])
                         design_audio_out = gr.Audio(label="Generated Audio", type="numpy")
                         design_status = gr.Textbox(label="Status", lines=2, interactive=False)
 
@@ -260,11 +477,11 @@ Built with [Qwen3-TTS](https://github.com/QwenLM/Qwen3-TTS) by Alibaba Qwen Team
                     outputs=[design_audio_out, design_status],
                 )
 
-            # Tab 2: Voice Clone (Base)
             with gr.Tab("Voice Clone (Base)"):
-                gr.Markdown("### Clone Voice from Reference Audio")
-                with gr.Row():
-                    with gr.Column(scale=2):
+                with gr.Row(elem_classes=["panel-grid"]):
+                    with gr.Column(scale=1, elem_classes=["panel"]):
+                        gr.Markdown("### ① 參考聲音", elem_classes=["section-title"])
+                        gr.HTML("<p class='section-note'>上傳參考音檔並輸入逐字稿，可提升克隆品質。</p>")
                         clone_ref_audio = gr.Audio(
                             label="Reference Audio (Upload a voice sample to clone)",
                             type="numpy",
@@ -279,7 +496,8 @@ Built with [Qwen3-TTS](https://github.com/QwenLM/Qwen3-TTS) by Alibaba Qwen Team
                             value=False,
                         )
 
-                    with gr.Column(scale=2):
+                    with gr.Column(scale=1, elem_classes=["panel"]):
+                        gr.Markdown("### ② 目標文字與結果", elem_classes=["section-title"])
                         clone_target_text = gr.Textbox(
                             label="Target Text (Text to synthesize with cloned voice)",
                             lines=4,
@@ -298,11 +516,9 @@ Built with [Qwen3-TTS](https://github.com/QwenLM/Qwen3-TTS) by Alibaba Qwen Team
                                 value="1.7B",
                                 interactive=True,
                             )
-                        clone_btn = gr.Button("Clone & Generate", variant="primary")
-
-                with gr.Row():
-                    clone_audio_out = gr.Audio(label="Generated Audio", type="numpy")
-                    clone_status = gr.Textbox(label="Status", lines=2, interactive=False)
+                        clone_btn = gr.Button("Clone & Generate", variant="primary", elem_classes=["synthesize-btn"])
+                        clone_audio_out = gr.Audio(label="Generated Audio", type="numpy")
+                        clone_status = gr.Textbox(label="Status", lines=2, interactive=False)
 
                 clone_btn.click(
                     generate_voice_clone,
@@ -310,11 +526,11 @@ Built with [Qwen3-TTS](https://github.com/QwenLM/Qwen3-TTS) by Alibaba Qwen Team
                     outputs=[clone_audio_out, clone_status],
                 )
 
-            # Tab 3: TTS (CustomVoice)
             with gr.Tab("TTS (CustomVoice)"):
-                gr.Markdown("### Text-to-Speech with Predefined Speakers")
-                with gr.Row():
-                    with gr.Column(scale=2):
+                with gr.Row(elem_classes=["panel-grid"]):
+                    with gr.Column(scale=1, elem_classes=["panel"]):
+                        gr.Markdown("### ① 選擇角色與語氣", elem_classes=["section-title"])
+                        gr.HTML("<p class='section-note'>選擇內建說話者，並可加入風格指令。</p>")
                         tts_text = gr.Textbox(
                             label="Text to Synthesize",
                             lines=4,
@@ -346,9 +562,10 @@ Built with [Qwen3-TTS](https://github.com/QwenLM/Qwen3-TTS) by Alibaba Qwen Team
                                 value="1.7B",
                                 interactive=True,
                             )
-                        tts_btn = gr.Button("Generate Speech", variant="primary")
+                        tts_btn = gr.Button("Generate Speech", variant="primary", elem_classes=["synthesize-btn"])
 
-                    with gr.Column(scale=2):
+                    with gr.Column(scale=1, elem_classes=["panel"]):
+                        gr.Markdown("### ② 產生結果", elem_classes=["section-title"])
                         tts_audio_out = gr.Audio(label="Generated Audio", type="numpy")
                         tts_status = gr.Textbox(label="Status", lines=2, interactive=False)
 
@@ -358,13 +575,8 @@ Built with [Qwen3-TTS](https://github.com/QwenLM/Qwen3-TTS) by Alibaba Qwen Team
                     outputs=[tts_audio_out, tts_status],
                 )
 
-        gr.Markdown(
-            """
----
-**Note**: This demo uses HuggingFace Spaces Zero GPU. Each generation has a time limit.
-The first request of each model type/size may be slower because models are loaded lazily.
-For longer texts, please split them into smaller segments.
-"""
+        gr.HTML(
+            "<p class='footer-tip'>提示：首次請求每種模型大小時會進行 lazy loading，等待時間會較長</p>"
         )
 
     return demo
