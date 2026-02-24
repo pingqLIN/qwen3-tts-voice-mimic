@@ -4,6 +4,7 @@
 #import subprocess
 #subprocess.run('pip install flash-attn==2.7.4.post1', shell=True)
 import os
+import threading
 import spaces
 import gradio as gr
 import numpy as np
@@ -30,70 +31,53 @@ def get_model_path(model_type: str, model_size: str) -> str:
 
 
 # ============================================================================
-# GLOBAL MODEL LOADING - Load all models at startup
+# LAZY MODEL LOADING - Load models on first use
 # ============================================================================
-print("Loading all models to CUDA...")
+MODEL_LOAD_LOCK = threading.Lock()
+VOICE_DESIGN_MODEL = None
+BASE_MODELS = {}
+CUSTOM_VOICE_MODELS = {}
 
-# Voice Design model (1.7B only)
-print("Loading VoiceDesign 1.7B model...")
-voice_design_model = Qwen3TTSModel.from_pretrained(
-    get_model_path("VoiceDesign", "1.7B"),
-    device_map="cuda",
-    dtype=torch.bfloat16,
-    # token=HF_TOKEN,
-    attn_implementation="kernels-community/flash-attn3",
-)
 
-# Base (Voice Clone) models - both sizes
-print("Loading Base 0.6B model...")
-base_model_0_6b = Qwen3TTSModel.from_pretrained(
-    get_model_path("Base", "0.6B"),
-    device_map="cuda",
-    dtype=torch.bfloat16,
-    # token=HF_TOKEN,
-    attn_implementation="kernels-community/flash-attn3",
-)
+def _load_model(model_type: str, model_size: str):
+    model_id = f"{model_type}:{model_size}"
+    print(f"Loading model on demand -> {model_id}")
+    return Qwen3TTSModel.from_pretrained(
+        get_model_path(model_type, model_size),
+        device_map="cuda",
+        dtype=torch.bfloat16,
+        # token=HF_TOKEN,
+        attn_implementation="kernels-community/flash-attn3",
+    )
 
-print("Loading Base 1.7B model...")
-base_model_1_7b = Qwen3TTSModel.from_pretrained(
-    get_model_path("Base", "1.7B"),
-    device_map="cuda",
-    dtype=torch.bfloat16,
-    # token=HF_TOKEN,
-    attn_implementation="kernels-community/flash-attn3",
-)
 
-# CustomVoice models - both sizes
-print("Loading CustomVoice 0.6B model...")
-custom_voice_model_0_6b = Qwen3TTSModel.from_pretrained(
-    get_model_path("CustomVoice", "0.6B"),
-    device_map="cuda",
-    dtype=torch.bfloat16,
-    # token=HF_TOKEN,
-    attn_implementation="kernels-community/flash-attn3",
-)
+def get_voice_design_model():
+    global VOICE_DESIGN_MODEL
+    if VOICE_DESIGN_MODEL is None:
+        with MODEL_LOAD_LOCK:
+            if VOICE_DESIGN_MODEL is None:
+                VOICE_DESIGN_MODEL = _load_model("VoiceDesign", "1.7B")
+    return VOICE_DESIGN_MODEL
 
-print("Loading CustomVoice 1.7B model...")
-custom_voice_model_1_7b = Qwen3TTSModel.from_pretrained(
-    get_model_path("CustomVoice", "1.7B"),
-    device_map="cuda",
-    dtype=torch.bfloat16,
-    # token=HF_TOKEN,
-    attn_implementation="kernels-community/flash-attn3",
-)
 
-print("All models loaded successfully!")
+def get_base_model(model_size: str):
+    if model_size not in MODEL_SIZES:
+        raise ValueError(f"Unsupported model size: {model_size}")
+    if model_size not in BASE_MODELS:
+        with MODEL_LOAD_LOCK:
+            if model_size not in BASE_MODELS:
+                BASE_MODELS[model_size] = _load_model("Base", model_size)
+    return BASE_MODELS[model_size]
 
-# Model lookup dictionaries for easy access
-BASE_MODELS = {
-    "0.6B": base_model_0_6b,
-    "1.7B": base_model_1_7b,
-}
 
-CUSTOM_VOICE_MODELS = {
-    "0.6B": custom_voice_model_0_6b,
-    "1.7B": custom_voice_model_1_7b,
-}
+def get_custom_voice_model(model_size: str):
+    if model_size not in MODEL_SIZES:
+        raise ValueError(f"Unsupported model size: {model_size}")
+    if model_size not in CUSTOM_VOICE_MODELS:
+        with MODEL_LOAD_LOCK:
+            if model_size not in CUSTOM_VOICE_MODELS:
+                CUSTOM_VOICE_MODELS[model_size] = _load_model("CustomVoice", model_size)
+    return CUSTOM_VOICE_MODELS[model_size]
 
 # ============================================================================
 
@@ -144,7 +128,7 @@ def _audio_to_tuple(audio):
     return None
 
 
-@spaces.GPU(duration=60)
+@spaces.GPU(duration=300)
 def generate_voice_design(text, language, voice_description, progress=gr.Progress(track_tqdm=True)):
     """Generate speech using Voice Design model (1.7B only)."""
     if not text or not text.strip():
@@ -153,7 +137,8 @@ def generate_voice_design(text, language, voice_description, progress=gr.Progres
         return None, "Error: Voice description is required."
 
     try:
-        wavs, sr = voice_design_model.generate_voice_design(
+        tts = get_voice_design_model()
+        wavs, sr = tts.generate_voice_design(
             text=text.strip(),
             language=language,
             instruct=voice_description.strip(),
@@ -165,7 +150,7 @@ def generate_voice_design(text, language, voice_description, progress=gr.Progres
         return None, f"Error: {type(e).__name__}: {e}"
 
 
-@spaces.GPU(duration=60)
+@spaces.GPU(duration=300)
 def generate_voice_clone(ref_audio, ref_text, target_text, language, use_xvector_only, model_size, progress=gr.Progress(track_tqdm=True)):
     """Generate speech using Base (Voice Clone) model."""
     if not target_text or not target_text.strip():
@@ -179,7 +164,7 @@ def generate_voice_clone(ref_audio, ref_text, target_text, language, use_xvector
         return None, "Error: Reference text is required when 'Use x-vector only' is not enabled."
 
     try:
-        tts = BASE_MODELS[model_size]
+        tts = get_base_model(model_size)
         wavs, sr = tts.generate_voice_clone(
             text=target_text.strip(),
             language=language,
@@ -193,7 +178,7 @@ def generate_voice_clone(ref_audio, ref_text, target_text, language, use_xvector
         return None, f"Error: {type(e).__name__}: {e}"
 
 
-@spaces.GPU(duration=60)
+@spaces.GPU(duration=300)
 def generate_custom_voice(text, language, speaker, instruct, model_size, progress=gr.Progress(track_tqdm=True)):
     """Generate speech using CustomVoice model."""
     if not text or not text.strip():
@@ -202,7 +187,7 @@ def generate_custom_voice(text, language, speaker, instruct, model_size, progres
         return None, "Error: Speaker is required."
 
     try:
-        tts = CUSTOM_VOICE_MODELS[model_size]
+        tts = get_custom_voice_model(model_size)
         wavs, sr = tts.generate_custom_voice(
             text=text.strip(),
             language=language,
@@ -377,6 +362,7 @@ Built with [Qwen3-TTS](https://github.com/QwenLM/Qwen3-TTS) by Alibaba Qwen Team
             """
 ---
 **Note**: This demo uses HuggingFace Spaces Zero GPU. Each generation has a time limit.
+The first request of each model type/size may be slower because models are loaded lazily.
 For longer texts, please split them into smaller segments.
 """
         )
