@@ -3,6 +3,7 @@
 # Supports: Voice Design, Voice Clone (Base), TTS (CustomVoice)
 #import subprocess
 #subprocess.run('pip install flash-attn==2.7.4.post1', shell=True)
+import gc
 import os
 import threading
 import spaces
@@ -17,6 +18,73 @@ from qwen_tts import Qwen3TTSModel
 
 # Model size options
 MODEL_SIZES = ["0.6B", "1.7B"]
+
+
+def _detect_runtime_profile():
+    """Pick safe defaults for current GPU/driver capabilities."""
+    profile = {
+        "gpu_name": "cpu",
+        "compute_capability": "n/a",
+        "vram_gib": 0.0,
+        "device_map": "cpu",
+        "dtype": torch.float32,
+        "attn_implementation": None,
+        "low_vram_mode": True,
+        "recommended_max_new_tokens": 1024,
+    }
+
+    if not torch.cuda.is_available():
+        return profile
+
+    props = torch.cuda.get_device_properties(0)
+    major, minor = torch.cuda.get_device_capability(0)
+    cc_major = int(major)
+    vram_gib = props.total_memory / (1024 ** 3)
+    bf16_supported = bool(getattr(torch.cuda, "is_bf16_supported", lambda: False)())
+
+    use_flash_attn3 = cc_major >= 8 and bf16_supported
+    dtype = torch.bfloat16 if use_flash_attn3 else torch.float16
+    attn_impl = "kernels-community/flash-attn3" if use_flash_attn3 else None
+    low_vram_mode = vram_gib <= 16.5
+
+    profile.update(
+        {
+            "gpu_name": props.name,
+            "compute_capability": f"{major}.{minor}",
+            "vram_gib": round(vram_gib, 2),
+            "device_map": "cuda",
+            "dtype": dtype,
+            "attn_implementation": attn_impl,
+            "low_vram_mode": low_vram_mode,
+            "recommended_max_new_tokens": 1024 if low_vram_mode else 2048,
+        }
+    )
+    return profile
+
+
+RUNTIME_PROFILE = _detect_runtime_profile()
+DEFAULT_MODEL_SIZE = os.environ.get(
+    "QWEN3_TTS_DEFAULT_MODEL_SIZE",
+    "0.6B" if RUNTIME_PROFILE["low_vram_mode"] else "1.7B",
+)
+if DEFAULT_MODEL_SIZE not in MODEL_SIZES:
+    DEFAULT_MODEL_SIZE = "0.6B" if RUNTIME_PROFILE["low_vram_mode"] else "1.7B"
+
+DEFAULT_MAX_NEW_TOKENS = int(
+    os.environ.get("QWEN3_TTS_MAX_NEW_TOKENS", str(RUNTIME_PROFILE["recommended_max_new_tokens"]))
+)
+
+print(
+    "Runtime profile -> "
+    f"gpu={RUNTIME_PROFILE['gpu_name']}, "
+    f"cc={RUNTIME_PROFILE['compute_capability']}, "
+    f"vram={RUNTIME_PROFILE['vram_gib']} GiB, "
+    f"dtype={RUNTIME_PROFILE['dtype']}, "
+    f"attn={RUNTIME_PROFILE['attn_implementation'] or 'none'}, "
+    f"low_vram_mode={RUNTIME_PROFILE['low_vram_mode']}, "
+    f"default_model={DEFAULT_MODEL_SIZE}, "
+    f"max_new_tokens={DEFAULT_MAX_NEW_TOKENS}"
+)
 
 # Speaker and language choices for CustomVoice model
 SPEAKERS = [
@@ -248,16 +316,50 @@ BASE_MODELS = {}
 CUSTOM_VOICE_MODELS = {}
 
 
+def _release_gpu_models_except(target_model_id: str):
+    """In low VRAM mode, keep only one model resident on GPU."""
+    global VOICE_DESIGN_MODEL
+    if not torch.cuda.is_available() or not RUNTIME_PROFILE["low_vram_mode"]:
+        return
+
+    released = []
+
+    if target_model_id != "VoiceDesign:1.7B" and VOICE_DESIGN_MODEL is not None:
+        VOICE_DESIGN_MODEL = None
+        released.append("VoiceDesign:1.7B")
+
+    for model_size in list(BASE_MODELS.keys()):
+        model_id = f"Base:{model_size}"
+        if model_id != target_model_id:
+            BASE_MODELS.pop(model_size, None)
+            released.append(model_id)
+
+    for model_size in list(CUSTOM_VOICE_MODELS.keys()):
+        model_id = f"CustomVoice:{model_size}"
+        if model_id != target_model_id:
+            CUSTOM_VOICE_MODELS.pop(model_size, None)
+            released.append(model_id)
+
+    if released:
+        gc.collect()
+        torch.cuda.empty_cache()
+        print(f"Low VRAM mode: released models -> {', '.join(released)}")
+
+
 def _load_model(model_type: str, model_size: str):
     model_id = f"{model_type}:{model_size}"
     print(f"Loading model on demand -> {model_id}")
-    return Qwen3TTSModel.from_pretrained(
-        get_model_path(model_type, model_size),
-        device_map="cuda",
-        dtype=torch.bfloat16,
-        # token=HF_TOKEN,
-        attn_implementation="kernels-community/flash-attn3",
-    )
+    _release_gpu_models_except(model_id)
+
+    load_kwargs = {
+        "device_map": RUNTIME_PROFILE["device_map"],
+        "dtype": RUNTIME_PROFILE["dtype"],
+        # "token": HF_TOKEN,
+    }
+    if RUNTIME_PROFILE["attn_implementation"] is not None:
+        load_kwargs["attn_implementation"] = RUNTIME_PROFILE["attn_implementation"]
+
+    return Qwen3TTSModel.from_pretrained(get_model_path(model_type, model_size), **load_kwargs)
 
 
 def get_voice_design_model():
@@ -352,7 +454,7 @@ def generate_voice_design(text, language, voice_description, progress=gr.Progres
             language=language,
             instruct=voice_description.strip(),
             non_streaming_mode=True,
-            max_new_tokens=2048,
+            max_new_tokens=DEFAULT_MAX_NEW_TOKENS,
         )
         return (sr, wavs[0]), "Voice design generation completed successfully!"
     except Exception as e:
@@ -380,7 +482,7 @@ def generate_voice_clone(ref_audio, ref_text, target_text, language, use_xvector
             ref_audio=audio_tuple,
             ref_text=ref_text.strip() if ref_text else None,
             x_vector_only_mode=use_xvector_only,
-            max_new_tokens=2048,
+            max_new_tokens=DEFAULT_MAX_NEW_TOKENS,
         )
         return (sr, wavs[0]), "Voice clone generation completed successfully!"
     except Exception as e:
@@ -403,7 +505,7 @@ def generate_custom_voice(text, language, speaker, instruct, model_size, progres
             speaker=speaker.lower().replace(" ", "_"),
             instruct=instruct.strip() if instruct else None,
             non_streaming_mode=True,
-            max_new_tokens=2048,
+            max_new_tokens=DEFAULT_MAX_NEW_TOKENS,
         )
         return (sr, wavs[0]), "Generation completed successfully!"
     except Exception as e:
@@ -513,7 +615,7 @@ def build_ui():
                             clone_model_size = gr.Dropdown(
                                 label="Model Size",
                                 choices=MODEL_SIZES,
-                                value="1.7B",
+                                value=DEFAULT_MODEL_SIZE,
                                 interactive=True,
                             )
                         clone_btn = gr.Button("Clone & Generate", variant="primary", elem_classes=["synthesize-btn"])
@@ -559,7 +661,7 @@ def build_ui():
                             tts_model_size = gr.Dropdown(
                                 label="Model Size",
                                 choices=MODEL_SIZES,
-                                value="1.7B",
+                                value=DEFAULT_MODEL_SIZE,
                                 interactive=True,
                             )
                         tts_btn = gr.Button("Generate Speech", variant="primary", elem_classes=["synthesize-btn"])
@@ -576,7 +678,8 @@ def build_ui():
                 )
 
         gr.HTML(
-            "<p class='footer-tip'>提示：首次請求每種模型大小時會進行 lazy loading，等待時間會較長</p>"
+            f"<p class='footer-tip'>提示：首次請求每種模型大小時會進行 lazy loading。"
+            f"目前預設模型 {DEFAULT_MODEL_SIZE}，max_new_tokens={DEFAULT_MAX_NEW_TOKENS}。</p>"
         )
 
     return demo
